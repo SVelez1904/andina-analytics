@@ -32,6 +32,7 @@ conversión en Airbnb. Es de solo lectura: nada de lo que hagas aquí cambia los
 | ¿Por qué un anuncio no recibe reservas? | **Conversión** |
 | ¿De dónde sale exactamente el ingreso de un mes? | **Finanzas** |
 | Necesito un resumen para compartir | **Reporte semanal** |
+| Necesito una presentación del mes (PowerPoint) | **Presentacion** |
 
 ### De dónde salen los datos
 1. Las reservas, reviews y capturas de Airbnb se importan en **andina_lab**.
