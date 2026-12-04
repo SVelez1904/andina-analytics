@@ -65,3 +65,34 @@ def test_sin_datos_no_falla():
     vacios = {k: v.iloc[0:0] for k, v in d.items() if k != "kp"}
     b = pr.generar({**vacios, "kp": d["kp"]}, "2025-11-01", meta=None, hoy="2025-12-04")
     assert len(Presentation(BytesIO(b)).slides) == 10
+
+
+def test_animaciones_y_transiciones():
+    prs = Presentation(BytesIO(pr.generar(datos(), "2025-11-01", meta=14_000_000, hoy="2025-12-04")))
+    for s in prs.slides:
+        assert s._element.find("{%s}transition" % pr.P_NS) is not None
+    resumen = prs.slides[1]
+    ids = {sh.shape_id for sh in resumen.shapes}
+    grupos = pr.grupos_animables(resumen)
+    assert len(grupos) >= 4 and all(i in ids for g in grupos for i in g)
+    assert resumen._element.find("{%s}timing" % pr.P_NS) is not None
+
+
+def test_reestilar_cambia_paleta_y_anima():
+    from analitica.presentacion import PALETA_ANTERIOR
+    viejo = pr.generar(datos(), "2025-11-01", animado=False, hoy="2025-12-04")
+    # simular un archivo de la versión 1: pasar la paleta actual a la anterior
+    inversa = {v: k for k, v in PALETA_ANTERIOR.items()}
+    prs = Presentation(BytesIO(viejo))
+    for parte in prs.part.package.iter_parts():
+        if str(parte.partname).startswith("/ppt/slides/slide"):
+            xml = parte.blob.decode()
+            for nuevo, ant in inversa.items():
+                xml = xml.replace(f'val="{nuevo}"', f'val="{ant}"')
+            parte._element = pr.parse_xml(xml.encode())
+    v1 = pr._guardar(prs)
+    assert b"2A78D6" in b"".join(p.blob for p in Presentation(BytesIO(v1)).part.package.iter_parts()
+                                 if "slide" in str(p.partname))
+    nuevo = Presentation(BytesIO(pr.reestilar(v1)))
+    blobs = b"".join(p.blob for p in nuevo.part.package.iter_parts() if "slides/slide" in str(p.partname))
+    assert b"2A78D6" not in blobs and pr.PRIMARIO.encode() in blobs and b"p:timing" in blobs

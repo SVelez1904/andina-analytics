@@ -15,6 +15,7 @@ Datos que usa (cualquiera puede faltar o venir vacío; la lámina lo dice en vez
     ract  public.vw_reviews_actual: propiedad, criticidad, promedio_acumulado, reviews_acumuladas, promedio_3m,
           reviews_3m, peor_categoria_3m, peor_nota_3m, motivo
 """
+import re
 from io import BytesIO
 
 import pandas as pd
@@ -22,7 +23,9 @@ from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
-from pptx.enum.shapes import MSO_SHAPE
+from pptx.enum.shapes import MSO_SHAPE, MSO_SHAPE_TYPE
+from pptx.oxml import parse_xml
+from pptx.oxml.ns import qn
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Emu, Inches, Pt
 
@@ -30,10 +33,14 @@ MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "
 MESES_LARGO = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
                "octubre", "noviembre", "diciembre"]
 
-# Colores del dashboard (paleta apta para daltonismo)
-AZUL, NARANJO, VERDE, AMBAR, ROJO = "2A78D6", "EB6834", "1BAF7A", "EDA100", "E34948"
-TINTA, GRIS, GRIS_CLARO, FONDO = "1F2328", "6B6A63", "E6E5DF", "F6F5F1"
-COLOR_ESTADO = {"Crítico": ROJO, "Alerta": AMBAR, "OK": VERDE, "Sin datos suficientes": GRIS}
+# Paleta "editorial": azul marino, oro champaña, salvia, ocre y terracota sobre marfil.
+# Los pares que se comparan (marino/oro, salvia/terracota) difieren también en luminosidad: se leen en gris.
+PRIMARIO, ORO, SALVIA, OCRE, TERRACOTA = "1F2E45", "B08D57", "5E8B70", "C49A3A", "B0533C"
+PIZARRA = "4E6A8C"                    # segundo azul, para series y acentos suaves
+TINTA, GRIS, GRIS_CLARO, FONDO = "1C2230", "7A766C", "E3DDD1", "F6F2EA"
+MARFIL = "F3EEE4"                     # texto sobre fondo marino
+SERIF, SANS = "Georgia", "Calibri"    # títulos y cifras / cuerpo (ambas existen en Google Slides)
+COLOR_ESTADO = {"Crítico": TERRACOTA, "Alerta": OCRE, "OK": SALVIA, "Sin datos suficientes": GRIS}
 
 # Umbrales del "estado actual del anuncio" (además de la criticidad de reviews)
 OCUPACION_BAJA = 0.50           # ocupación del mes bajo esto = alerta
@@ -215,13 +222,18 @@ def estado_anuncios(kp, ract, mes):
 
 # -- Dibujo --------------------------------------------------------------------------------------------------
 
+def _emu(*valores):
+    """Posiciones enteras: un float (p. ej. '457200.0') deja el XML inválido para otros programas."""
+    return [Emu(int(round(v))) for v in valores]
+
+
 def _rgb(h):
     return RGBColor.from_string(h)
 
 
 def _texto(slide, x, y, w, h, texto, tam=12, color=TINTA, negrita=False, alinear=PP_ALIGN.LEFT,
-           anclar=MSO_ANCHOR.TOP):
-    tb = slide.shapes.add_textbox(x, y, w, h)
+           anclar=MSO_ANCHOR.TOP, fuente=SANS):
+    tb = slide.shapes.add_textbox(*_emu(x, y, w, h))
     tf = tb.text_frame
     tf.word_wrap = True
     tf.vertical_anchor = anclar
@@ -234,12 +246,13 @@ def _texto(slide, x, y, w, h, texto, tam=12, color=TINTA, negrita=False, alinear
         r.text = str(linea)
         r.font.size = Pt(tam)
         r.font.bold = negrita
+        r.font.name = fuente
         r.font.color.rgb = _rgb(color)
     return tb
 
 
 def _rect(slide, x, y, w, h, relleno, forma=MSO_SHAPE.RECTANGLE):
-    s = slide.shapes.add_shape(forma, x, y, w, h)
+    s = slide.shapes.add_shape(forma, *_emu(x, y, w, h))
     s.fill.solid()
     s.fill.fore_color.rgb = _rgb(relleno)
     s.line.fill.background()
@@ -249,10 +262,10 @@ def _rect(slide, x, y, w, h, relleno, forma=MSO_SHAPE.RECTANGLE):
 
 def _lamina(prs, titulo, subtitulo=""):
     s = prs.slides.add_slide(prs.slide_layouts[6])
-    _rect(s, 0, 0, ANCHO, Inches(0.12), AZUL)
-    _texto(s, MARGEN, Inches(0.3), ANCHO - 2 * MARGEN, Inches(0.6), titulo, tam=26, negrita=True)
+    _texto(s, MARGEN, Inches(0.28), ANCHO - 2 * MARGEN, Inches(0.6), titulo, tam=28, color=PRIMARIO, fuente=SERIF)
+    _rect(s, MARGEN, Inches(0.84), Inches(0.9), Inches(0.035), ORO)
     if subtitulo:
-        _texto(s, MARGEN, Inches(0.9), ANCHO - 2 * MARGEN, Inches(0.4), subtitulo, tam=13, color=GRIS)
+        _texto(s, MARGEN, Inches(0.95), ANCHO - 2 * MARGEN, Inches(0.4), subtitulo, tam=12, color=GRIS)
     return s
 
 
@@ -260,13 +273,18 @@ def _pie(slide, texto):
     _texto(slide, MARGEN, ALTO - Inches(0.55), ANCHO - 2 * MARGEN, Inches(0.4), texto, tam=10, color=GRIS)
 
 
-def _tarjeta(slide, x, y, w, h, etiqueta, valor, detalle="", color=AZUL):
+TARJETA_GRANDE = Inches(1.6)   # tarjetas más bajas usan cifra más chica para no pisar el detalle
+
+
+def _tarjeta(slide, x, y, w, h, etiqueta, valor, detalle="", color=PRIMARIO):
     _rect(slide, x, y, w, h, FONDO, MSO_SHAPE.ROUNDED_RECTANGLE).adjustments[0] = 0.08
     _rect(slide, x, y + Inches(0.15), Inches(0.07), h - Inches(0.3), color)
     _texto(slide, x + Inches(0.2), y + Inches(0.12), w - Inches(0.3), Inches(0.35), etiqueta, tam=12, color=GRIS)
-    _texto(slide, x + Inches(0.2), y + Inches(0.45), w - Inches(0.3), Inches(0.6), valor, tam=26, negrita=True)
+    chica = h < TARJETA_GRANDE
+    _texto(slide, x + Inches(0.2), y + Inches(0.42), w - Inches(0.3), Inches(0.6), valor, tam=22 if chica else 28,
+           color=PRIMARIO, fuente=SERIF)
     if detalle:
-        _texto(slide, x + Inches(0.2), y + h - Inches(0.6), w - Inches(0.3), Inches(0.5),
+        _texto(slide, x + Inches(0.2), y + h - Inches(0.5 if chica else 0.6), w - Inches(0.3), Inches(0.5),
                detalle if isinstance(detalle, list) else [detalle], tam=10, color=GRIS)
 
 
@@ -275,7 +293,7 @@ def _tabla(slide, x, y, w, encabezados, filas, anchos=None, tam=11, alto_fila=In
     """Tabla simple. `colores`: {(fila, col): hex} para pintar el texto de una celda (fila 0 = primera de datos).
     `negritas`: índices de filas de datos en negrita. `texto`: columnas alineadas a la izquierda."""
     n_f, n_c = len(filas) + 1, len(encabezados)
-    gf = slide.shapes.add_table(n_f, n_c, x, y, w, alto_fila * n_f)
+    gf = slide.shapes.add_table(n_f, n_c, *_emu(x, y, w, alto_fila * n_f))
     t = gf.table
     anchos = anchos or [1] * n_c
     total = sum(anchos)
@@ -285,7 +303,7 @@ def _tabla(slide, x, y, w, encabezados, filas, anchos=None, tam=11, alto_fila=In
         t.rows[i].height = alto_fila
     colores = colores or {}
     for j, e in enumerate(encabezados):
-        _celda(t.cell(0, j), e, tam, "FFFFFF", True, AZUL, PP_ALIGN.LEFT if j in texto else PP_ALIGN.RIGHT)
+        _celda(t.cell(0, j), e, tam, MARFIL, True, PRIMARIO, PP_ALIGN.LEFT if j in texto else PP_ALIGN.RIGHT)
     for i, fila in enumerate(filas, start=1):
         fondo = "FFFFFF" if i % 2 else FONDO
         for j, v in enumerate(fila):
@@ -308,17 +326,18 @@ def _celda(cell, valor, tam, color, negrita, fondo, alinear):
     r.text = "" if valor is None else str(valor)
     r.font.size = Pt(tam)
     r.font.bold = negrita
+    r.font.name = SANS
     r.font.color.rgb = _rgb(color)
 
 
-def _barras(slide, x, y, w, h, categorias, series, colores=(AZUL, NARANJO), formato='#,##0', titulo=None,
+def _barras(slide, x, y, w, h, categorias, series, colores=(PRIMARIO, ORO), formato='#,##0', titulo=None,
             tipo=XL_CHART_TYPE.COLUMN_CLUSTERED):
     """Gráfico nativo (editable en PowerPoint). `series`: lista de (nombre, valores)."""
     cd = CategoryChartData()
     cd.categories = categorias
     for nombre, valores in series:
         cd.add_series(nombre, [None if _nulo(v) else float(v) for v in valores])
-    ch = slide.shapes.add_chart(tipo, x, y, w, h, cd).chart
+    ch = slide.shapes.add_chart(tipo, *_emu(x, y, w, h), cd).chart
     ch.font.size = Pt(10)
     ch.font.color.rgb = _rgb(GRIS)
     ch.has_legend = len(series) > 1
@@ -338,32 +357,47 @@ def _barras(slide, x, y, w, h, categorias, series, colores=(AZUL, NARANJO), form
     va.major_gridlines.format.line.color.rgb = _rgb(GRIS_CLARO)
     va.format.line.fill.background()
     for i, s in enumerate(ch.plots[0].series):
-        s.format.fill.solid()
-        s.format.fill.fore_color.rgb = _rgb(colores[i % len(colores)])
+        color = _rgb(colores[i % len(colores)])
+        if tipo in (XL_CHART_TYPE.LINE, XL_CHART_TYPE.LINE_MARKERS):
+            _color_linea(s, color)
+        else:
+            s.format.fill.solid()
+            s.format.fill.fore_color.rgb = color
     ch.plots[0].gap_width = 60
     if tipo == XL_CHART_TYPE.BAR_CLUSTERED:     # barras horizontales: la primera categoría arriba
         ch.category_axis.reverse_order = True
     return ch
 
 
+def _color_linea(serie, color):
+    serie.format.line.color.rgb = color
+    serie.format.line.width = Pt(2.25)
+    serie.smooth = False
+    m = serie.marker
+    m.format.fill.solid()
+    m.format.fill.fore_color.rgb = color
+    m.format.line.color.rgb = color
+
+
 def _color_var(actual, anterior, puntos=False):
     if _nulo(actual) or _nulo(anterior):
         return GRIS
     d = (actual - anterior) if puntos else (var_pct(actual, anterior) or 0)
-    return VERDE if d > 0.005 else ROJO if d < -0.005 else GRIS
+    return SALVIA if d > 0.005 else TERRACOTA if d < -0.005 else GRIS
 
 
 # -- Láminas -------------------------------------------------------------------------------------------------
 
 def _portada(prs, mes, n_props, generado):
     s = prs.slides.add_slide(prs.slide_layouts[6])
-    _rect(s, 0, 0, ANCHO, ALTO, AZUL)
-    _texto(s, Inches(0.9), Inches(2.3), Inches(11), Inches(0.6), "Informe de rendimiento", tam=22, color="DCE9FA")
-    _texto(s, Inches(0.9), Inches(2.9), Inches(11), Inches(1.2), nombre_mes(mes, largo=True).capitalize(),
-           tam=54, negrita=True, color="FFFFFF")
-    _texto(s, Inches(0.9), Inches(4.3), Inches(11), Inches(1),
+    _rect(s, 0, 0, ANCHO, ALTO, PRIMARIO)
+    _rect(s, Inches(0.9), Inches(2.25), Inches(0.035), Inches(2.9), ORO)
+    _texto(s, Inches(1.2), Inches(2.2), Inches(11), Inches(0.5), "INFORME DE RENDIMIENTO", tam=14, color=ORO)
+    _texto(s, Inches(1.2), Inches(2.75), Inches(11), Inches(1.2), nombre_mes(mes, largo=True).capitalize(),
+           tam=56, color=MARFIL, fuente=SERIF)
+    _texto(s, Inches(1.2), Inches(4.15), Inches(11), Inches(1),
            [f"{n_props} propiedades · comparado con el mes anterior y con el mismo mes del año anterior",
-            f"Generado el {generado:%d-%m-%Y}"], tam=14, color="DCE9FA")
+            f"Generado el {generado:%d-%m-%Y}"], tam=13, color="B9C2CF")
 
 
 def _fila_kpi(etiqueta, c, campo, fmt, puntos=False):
@@ -407,13 +441,13 @@ def _resumen(prs, d, mes, meta, en_curso):
              [f"Meta {millones(meta)} · {pct(ing / meta) if ing and meta else '—'} de la meta",
               f"vs. mes anterior {var_txt(ing, total['anterior']['ingreso_clp']) if total else '—'}"])
     _tarjeta(s, x0 + (w + gap), y, w, h, "Pagado por Airbnb (CLP)", millones(pagado),
-             f"vs. mes anterior {var_txt(pagado, pagado_ant)}", color=NARANJO)
+             f"vs. mes anterior {var_txt(pagado, pagado_ant)}", color=ORO)
     _tarjeta(s, x0 + 2 * (w + gap), y, w, h, "Ocupación del portafolio",
              pct(total["mes"]["ocupacion"]) if total else "—",
              f"vs. mes anterior {var_txt(total['mes']['ocupacion'], total['anterior']['ocupacion'], True)}"
-             if total else "", color=VERDE)
+             if total else "", color=SALVIA)
     _tarjeta(s, x0 + 3 * (w + gap), y, w, h, "Reviews del mes", str(rv["reviews"]),
-             f"Nota {nota(rv['nota'])} · {rv['cinco']} de 5 estrellas", color=AMBAR)
+             f"Nota {nota(rv['nota'])} · {rv['cinco']} de 5 estrellas", color=OCRE)
 
     # Una tabla por mercado (moneda local), Chile primero
     y2 = Inches(3.45)
@@ -461,9 +495,9 @@ def _conciliacion(prs, d, mes):
     # Tres cifras grandes a la derecha
     x, w = MARGEN + Inches(8.6), Inches(3.7)
     _tarjeta(s, x, Inches(1.5), w, Inches(1.35), "Ocurrido en el mes", millones(f["ingreso_noches"]))
-    _tarjeta(s, x, Inches(3.0), w, Inches(1.35), "Pagado por Airbnb", millones(f["pagado"]), color=NARANJO)
+    _tarjeta(s, x, Inches(3.0), w, Inches(1.35), "Pagado por Airbnb", millones(f["pagado"]), color=ORO)
     _tarjeta(s, x, Inches(4.5), w, Inches(1.35), "Pagado + por pagar", millones(f["pagado_mas_por_pagar"]),
-             color=VERDE)
+             color=SALVIA)
 
 
 def _evolucion(prs, d, mes):
@@ -478,7 +512,7 @@ def _evolucion(prs, d, mes):
     _barras(s, MARGEN, Inches(1.35), Inches(8.1), Inches(5.4), cats,
             [("Ocurrido", ocurrido), ("Pagado por Airbnb", pagado)])
     _barras(s, MARGEN + Inches(8.3), Inches(1.35), Inches(4.0), Inches(5.4), cats, [("Ocupación", ocup)],
-            colores=(VERDE,), formato="0%", titulo="Ocupación", tipo=XL_CHART_TYPE.LINE_MARKERS)
+            colores=(SALVIA,), formato="0%", titulo="Ocupación", tipo=XL_CHART_TYPE.LINE_MARKERS)
 
 
 def _canales(prs, d, mes):
@@ -512,12 +546,12 @@ def _reviews(prs, d, mes):
     _tarjeta(s, MARGEN, Inches(1.4), w, h, "Reviews recibidas", str(rv["reviews"]),
              f"Mes anterior: {rv_ant['reviews']}")
     _tarjeta(s, MARGEN + (w + gap), Inches(1.4), w, h, "Nota promedio", nota(rv["nota"]),
-             f"Mes anterior: {nota(rv_ant['nota'])}", color=AMBAR)
+             f"Mes anterior: {nota(rv_ant['nota'])}", color=OCRE)
     _tarjeta(s, MARGEN + 2 * (w + gap), Inches(1.4), w, h, "De 5 estrellas", str(rv["cinco"]),
-             pct(rv["cinco"] / rv["reviews"]) + " del total" if rv["reviews"] else "", color=VERDE)
+             pct(rv["cinco"] / rv["reviews"]) + " del total" if rv["reviews"] else "", color=SALVIA)
     _tarjeta(s, MARGEN + 3 * (w + gap), Inches(1.4), w, h, "Nota más baja",
              "—" if rv["minima"] is None else f"{rv['minima']:.0f}", "3 o menos = revisar el caso",
-             color=ROJO if rv["minima"] is not None and rv["minima"] <= 3 else GRIS)
+             color=TERRACOTA if rv["minima"] is not None and rv["minima"] <= 3 else GRIS)
     f = _mes(d.get("rmen"), mes)
     if _vacio(f) or not f["reviews_con_nota"].sum():
         _texto(s, MARGEN, Inches(3.2), Inches(10), Inches(0.5), "No hubo reviews con nota este mes.", tam=14,
@@ -528,7 +562,7 @@ def _reviews(prs, d, mes):
     f = f.sort_values(["prom", "reviews_con_nota"], ascending=[True, False]).head(12)
     filas = [[r.propiedad, int(r.reviews_con_nota), nota(r.prom), int(r.reviews_con_nota - r.reviews_bajo_5),
               f"{r.nota_minima:.0f}"] for r in f.itertuples()]
-    colores = {(i, 4): ROJO for i, r in enumerate(f.itertuples()) if r.nota_minima <= 3}
+    colores = {(i, 4): TERRACOTA for i, r in enumerate(f.itertuples()) if r.nota_minima <= 3}
     _tabla(s, MARGEN, Inches(3.1), ANCHO - 2 * MARGEN, ["Propiedad", "Reviews", "Nota", "De 5 ★", "Mínima"],
            filas, anchos=[5, 1, 1, 1, 1], tam=11, alto_fila=Inches(0.3), colores=colores)
 
@@ -569,7 +603,7 @@ def _propiedad(prs, d, mes, propiedad, estado):
     etiqueta.text_frame.text = est.get("estado", "Sin datos")
     p = etiqueta.text_frame.paragraphs[0]
     p.alignment = PP_ALIGN.CENTER
-    p.runs[0].font.size, p.runs[0].font.bold, p.runs[0].font.color.rgb = Pt(13), True, _rgb("FFFFFF")
+    p.runs[0].font.size, p.runs[0].font.bold, p.runs[0].font.color.rgb = Pt(13), True, _rgb(MARFIL)
 
     comp = comparar(sub, mes)
     pagado = None
@@ -582,13 +616,13 @@ def _propiedad(prs, d, mes, propiedad, estado):
     w, h, gap = Inches(2.95), Inches(1.4), Inches(0.17)
     k = comp["mes"]
     _tarjeta(s, MARGEN, Inches(1.4), w, h, "Ocupación", pct(k["ocupacion"]),
-             f"vs. mes anterior {var_txt(k['ocupacion'], comp['anterior']['ocupacion'], True)}", color=VERDE)
+             f"vs. mes anterior {var_txt(k['ocupacion'], comp['anterior']['ocupacion'], True)}", color=SALVIA)
     _tarjeta(s, MARGEN + (w + gap), Inches(1.4), w, h, f"Ingreso ocurrido ({moneda})",
              dinero(k["ingreso"]), f"ADR {dinero(k['adr'])} · RevPAR {dinero(k['revpar'])}")
     _tarjeta(s, MARGEN + 2 * (w + gap), Inches(1.4), w, h, "Pagado por Airbnb", dinero(pagado),
-             "Transferencias con fecha en el mes", color=NARANJO)
+             "Transferencias con fecha en el mes", color=ORO)
     _tarjeta(s, MARGEN + 3 * (w + gap), Inches(1.4), w, h, "Reviews del mes", str(rv["reviews"]),
-             f"Nota {nota(rv['nota'])} · {rv['cinco']} de 5 ★", color=AMBAR)
+             f"Nota {nota(rv['nota'])} · {rv['cinco']} de 5 ★", color=OCRE)
 
     _texto(s, MARGEN, Inches(3.0), Inches(7.5), Inches(0.35), "Comparación", tam=13, negrita=True)
     _tabla_comparada(s, MARGEN, Inches(3.35), Inches(7.5), comp, moneda, mes, tam=11)
@@ -614,9 +648,165 @@ def _propiedad(prs, d, mes, propiedad, estado):
     _texto(s, x2, y_est, w2, Inches(1.8), lineas, tam=11, color=TINTA)
 
 
+# -- Animaciones ---------------------------------------------------------------------------------------------
+# Transición "desvanecer" entre láminas y, dentro de cada lámina, los bloques aparecen solos uno tras otro
+# (tarjetas, tablas y gráficos; el título queda fijo). Es XML estándar de PowerPoint: Google Slides importa la
+# transición y las animaciones de entrada de tipo "desvanecer".
+
+P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
+DURACION_ANIM = 400      # ms por bloque
+ZONA_TITULO = Inches(1.3)
+
+
+def _es_tarjeta(sh):
+    return (sh.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and sh.auto_shape_type == MSO_SHAPE.ROUNDED_RECTANGLE
+            and sh.width < ANCHO / 2)
+
+
+def grupos_animables(slide):
+    """Bloques que aparecen juntos, de arriba a abajo y de izquierda a derecha. Cada tarjeta se lleva lo que
+    tiene dentro; lo que está en la zona del título o cubre toda la lámina (fondo) no se anima."""
+    formas = [sh for sh in slide.shapes
+              if sh.top is not None and sh.top >= ZONA_TITULO and not (sh.width >= ANCHO and sh.height >= ALTO)]
+    tarjetas = [sh for sh in formas if _es_tarjeta(sh)]
+    grupos = {t.shape_id: [t] for t in tarjetas}
+    sueltos = []
+    for sh in formas:
+        if sh in tarjetas:
+            continue
+        cx, cy = sh.left + sh.width / 2, sh.top + sh.height / 2
+        dueño = next((t for t in tarjetas if t.left <= cx <= t.left + t.width and t.top <= cy <= t.top + t.height),
+                     None)
+        if dueño is not None:
+            grupos[dueño.shape_id].append(sh)
+        else:
+            sueltos.append([sh])
+    bloques = list(grupos.values()) + sueltos
+    fila = Inches(0.3)
+    bloques.sort(key=lambda g: (round(g[0].top / fila), g[0].left))
+    return [[sh.shape_id for sh in g] for g in bloques]
+
+
+def _xml_timing(grupos, ids_graficos):
+    ids = iter(range(4, 100000))
+    pars, t = [], 0
+    for g in grupos:
+        externo = next(ids)
+        efectos = []
+        for k, spid in enumerate(g):
+            a, b, c = next(ids), next(ids), next(ids)
+            efectos.append(
+                f'<p:par><p:cTn id="{a}" presetID="10" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" '
+                f'nodeType="{"afterEffect" if k == 0 else "withEffect"}"><p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+                f'<p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/>'
+                f'</p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst>'
+                f'<p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/>'
+                f'</p:to></p:set><p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="{c}" '
+                f'dur="{DURACION_ANIM}"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect>'
+                f'</p:childTnLst></p:cTn></p:par>')
+        pars.append(f'<p:par><p:cTn id="{externo}" fill="hold"><p:stCondLst><p:cond delay="{t}"/></p:stCondLst>'
+                    f'<p:childTnLst>{"".join(efectos)}</p:childTnLst></p:cTn></p:par>')
+        t += DURACION_ANIM
+    bld = "".join(f'<p:bldGraphic spid="{i}" grpId="0"><p:bldAsOne/></p:bldGraphic>' if i in ids_graficos
+                  else f'<p:bldP spid="{i}" grpId="0" animBg="1"/>' for g in grupos for i in g)
+    return (
+        f'<p:timing xmlns:p="{P_NS}"><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
+        '<p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq">'
+        '<p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/>'
+        '<p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond></p:stCondLst>'
+        f'<p:childTnLst>{"".join(pars)}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn>'
+        '<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+        '<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
+        f'</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst><p:bldLst>{bld}</p:bldLst></p:timing>')
+
+
+def animar(prs):
+    """Agrega a cada lámina la transición de desvanecer y la entrada escalonada de sus bloques."""
+    for slide in prs.slides:
+        sld = slide._element
+        for viejo in sld.findall(qn("p:transition")) + sld.findall(qn("p:timing")):
+            sld.remove(viejo)
+        ancla = sld.find(qn("p:clrMapOvr"))
+        if ancla is None:
+            ancla = sld.find(qn("p:cSld"))
+        transicion = parse_xml(f'<p:transition xmlns:p="{P_NS}" spd="med"><p:fade/></p:transition>')
+        ancla.addnext(transicion)
+        grupos = grupos_animables(slide)
+        if grupos:
+            graficos = {sh.shape_id for sh in slide.shapes if sh.shape_type in
+                        (MSO_SHAPE_TYPE.CHART, MSO_SHAPE_TYPE.TABLE) or sh.has_chart or sh.has_table}
+            transicion.addnext(parse_xml(_xml_timing(grupos, graficos)))
+    return prs
+
+
+# -- Cambiar el estilo de una presentación ya descargada -----------------------------------------------------
+
+PALETA_ANTERIOR = {     # colores de la versión 1 → paleta actual
+    "2A78D6": PRIMARIO, "EB6834": ORO, "1BAF7A": SALVIA, "EDA100": OCRE, "E34948": TERRACOTA,
+    "1F2328": TINTA, "6B6A63": GRIS, "E6E5DF": GRIS_CLARO, "F6F5F1": FONDO, "DCE9FA": "B9C2CF",
+}
+
+
+def _recolorear_xml(blob):
+    texto = blob.decode("utf-8")
+    texto = re.sub(r'(\b(?:x|y|cx|cy)=")(\d+)\.\d+"', r'\1\2"', texto)   # posiciones float de la versión 1
+    texto = re.sub(r'(srgbClr val=")([0-9A-Fa-f]{6})(")',
+                   lambda m: m.group(1) + PALETA_ANTERIOR.get(m.group(2).upper(), m.group(2)) + m.group(3), texto)
+    return texto.encode("utf-8")
+
+
+def reestilar(contenido):
+    """Pasa un .pptx generado con la paleta anterior a la actual (colores, títulos en serif, filete dorado) y le
+    agrega las animaciones. Devuelve los bytes nuevos."""
+    prs = Presentation(BytesIO(contenido))
+    for parte in prs.part.package.iter_parts():
+        nombre = str(parte.partname)
+        if re.match(r"/ppt/(slides/slide|charts/chart)\d+\.xml$", nombre):
+            if hasattr(parte, "_element"):
+                xml = _recolorear_xml(parte.blob)
+                parte._element = parse_xml(xml)
+            else:
+                parte._blob = _recolorear_xml(parte.blob)
+    prs = Presentation(BytesIO(_guardar(prs)))     # recargar con el XML ya recoloreado
+    for slide in prs.slides:
+        portada = any(sh.width >= ANCHO and sh.height >= ALTO for sh in slide.shapes)
+        chicas = [t for t in slide.shapes if _es_tarjeta(t) and t.height < TARJETA_GRANDE]
+        for sh in list(slide.shapes):
+            # banda superior → filete dorado bajo el título
+            if not portada and sh.top == 0 and sh.height < Inches(0.2) and sh.width >= ANCHO:
+                sh.left, sh.top, sh.width, sh.height = MARGEN, Inches(0.84), Inches(0.9), Inches(0.035)
+                sh.fill.fore_color.rgb = _rgb(ORO)
+            if sh.has_text_frame:
+                for p in sh.text_frame.paragraphs:
+                    for r in p.runs:
+                        if r.font.size and r.font.size >= Pt(20):    # títulos y cifras grandes
+                            r.font.name, r.font.bold = SERIF, False
+                            if any(t.left <= sh.left <= t.left + t.width and t.top <= sh.top <= t.top + t.height
+                                   for t in chicas):
+                                r.font.size = Pt(22)
+                            if not portada:
+                                r.font.color.rgb = _rgb(PRIMARIO)
+            if sh.has_chart and sh.chart.chart_type in (XL_CHART_TYPE.LINE, XL_CHART_TYPE.LINE_MARKERS):
+                for serie in sh.chart.plots[0].series:
+                    _color_linea(serie, _rgb(SALVIA))
+            if sh.has_table:
+                for celda in sh.table.rows[0].cells:
+                    for p in celda.text_frame.paragraphs:
+                        for r in p.runs:
+                            r.font.color.rgb = _rgb(MARFIL)
+    animar(prs)
+    return _guardar(prs)
+
+
+def _guardar(prs):
+    out = BytesIO()
+    prs.save(out)
+    return out.getvalue()
+
+
 # -- Entrada -------------------------------------------------------------------------------------------------
 
-def generar(datos, mes, meta=None, hoy=None, por_propiedad=True):
+def generar(datos, mes, meta=None, hoy=None, por_propiedad=True, animado=True):
     """Arma la presentación del `mes` (primer día del mes) y devuelve los bytes del .pptx."""
     mes = pd.Timestamp(mes).normalize().replace(day=1)
     hoy = pd.Timestamp(hoy) if hoy is not None else pd.Timestamp.now()
@@ -642,6 +832,8 @@ def generar(datos, mes, meta=None, hoy=None, por_propiedad=True):
         orden = _mes(kp, mes).groupby("propiedad")["ingreso_alojamiento_clp"].sum().sort_values(ascending=False)
         for p in orden.index:
             _propiedad(prs, datos, mes, p, est.loc[p].to_dict() if p in est.index else None)
+    if animado:
+        animar(prs)
     out = BytesIO()
     prs.save(out)
     return out.getvalue()
