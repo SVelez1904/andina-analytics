@@ -39,7 +39,7 @@ OBJETOS = {
         "vw_kpis_mercado_mensual", "vw_reviews_actual", "vw_reviews_mensual",
         "vw_controles_calidad", "vw_conversion_fotos", "parametros_conversion", "vw_acciones_impacto",
         # Pagos reales de Airbnb (andina_lab: importar_pagos_airbnb + sql/vw_pagos_airbnb.sql)
-        "vw_airbnb_pagado_mensual", "vw_airbnb_pagado_mensual_propiedad",
+        "vw_airbnb_pagado_mensual", "vw_airbnb_pagado_mensual_propiedad", "vw_conciliacion_ingresos",
     ],
     "analitica": [
         "vw_pronostico_actual", "pronostico_noches", "vw_noches_en_riesgo",
