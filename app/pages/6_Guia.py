@@ -220,10 +220,13 @@ with t_finanzas:
     st.markdown(f"""
 Explica **de dónde sale el ingreso del KPI**, reserva por reserva. Elige el mes arriba; parte en el mes en curso.
 
-**Cómo se calcula:** a cada reserva no cancelada se le resta la limpieza, el resultado se reparte en partes iguales
+**Pagado por Airbnb** (arriba): la suma de las transferencias de Airbnb del mes, igual al informe de Ganancias de Airbnb.
+
+**Cómo se calcula el ingreso de las noches:** a cada reserva no cancelada se le asigna lo que **Airbnb pagó** por ella
+(si es de otro canal o aún no se paga, el estimado de Stays: total − limpieza); el resultado se reparte en partes iguales
 por noche y se suman las noches del mes. Luego se convierte a CLP con el tipo de cambio del mes.
 
-**Es ingreso bruto por alojamiento:** no descuenta comisión ni costos de operación.
+**Es lo que recibe la empresa:** ya viene sin la comisión de Airbnb e incluye la limpieza; no descuenta costos de operación.
 
 | Sección | Cómo leerla |
 |---|---|
@@ -249,7 +252,8 @@ with t_glosario:
 | **Mes cerrado** | Mes ya terminado: sus números son definitivos. |
 | **A la fecha** | Solo las noches anteriores a hoy. |
 | **Mes completo** | Noches ocurridas más futuras ya reservadas, sobre todas las noches del mes. |
-| **Ingreso por alojamiento** | Total de la reserva menos limpieza. No descuenta comisión. |
+| **Ingreso** | Lo que pagó Airbnb por la reserva (sin su comisión, con limpieza). Si no hay pago de Airbnb, estimado de Stays: total − limpieza. |
+| **Pagado por Airbnb** | Transferencias de Airbnb por mes de pago: la cifra del informe de Ganancias de Airbnb. |
 | **Meta** | {META} al mes de ingreso por alojamiento, para todo el portafolio. |
 | **pp (puntos porcentuales)** | Diferencia directa entre porcentajes: de 70 % a 75 % son +5 pp. |
 | **Estadía terminada** | Reserva cuyo check-out ya pasó. |

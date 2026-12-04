@@ -218,9 +218,16 @@ WHERE pn.fecha_corte = (SELECT MAX(fecha_corte) FROM analitica.pronostico_noches
 -- que SUM(ingreso_noche_clp) de public.vw_fct_noches (página Finanzas). Las canceladas van con
 -- considerada = FALSE e ingreso 0, solo para mostrar qué quedó fuera. Sin datos del huésped.
 CREATE VIEW analitica.vw_finanzas_reservas AS
-WITH noches AS (                 -- lo que suma el KPI de ingresos: noches vendidas de vw_fct_noches
+WITH pagos_airbnb AS (           -- lo que Airbnb pagó por cada reserva (CSV de Ganancias, andina_lab)
+    SELECT codigo_confirmacion, moneda, SUM(valor) AS pagado
+    FROM public.hechos_airbnb_transacciones
+    WHERE tipo <> 'Payout' AND codigo_confirmacion IS NOT NULL
+    GROUP BY codigo_confirmacion, moneda
+),
+noches AS (                      -- lo que suma el KPI de ingresos: noches vendidas de vw_fct_noches
     SELECT n.id_reserva,
            date_trunc('month', n.fecha)::date                    AS mes,
+           MIN(n.fuente_ingreso)                                 AS fuente_ingreso,
            MIN(n.moneda_local)                                   AS moneda_local,
            COUNT(*)                                              AS noches_mes,
            SUM(n.ingreso_noche_original)                         AS ingreso_mes_original,
@@ -240,11 +247,11 @@ canceladas AS (                  -- no suman: se muestran para saber qué quedó
     GROUP BY r.id_reserva, date_trunc('month', r.data_chegada + d)
 ),
 filas AS (
-    SELECT id_reserva, mes, moneda_local, noches_mes, ingreso_mes_original, ingreso_mes_clp,
+    SELECT id_reserva, mes, fuente_ingreso, moneda_local, noches_mes, ingreso_mes_original, ingreso_mes_clp,
            noches_sin_tipo_cambio, TRUE AS considerada
     FROM noches
     UNION ALL
-    SELECT id_reserva, mes, NULL, noches_mes, 0, 0, 0, FALSE
+    SELECT id_reserva, mes, NULL, NULL, noches_mes, 0, 0, 0, FALSE
     FROM canceladas
 )
 SELECT f.mes,
@@ -264,7 +271,10 @@ SELECT f.mes,
        r.moeda                                                   AS moneda,
        r.total_reserva,
        COALESCE(r.taxa_limpeza, 0)                               AS limpieza,
-       r.total_reserva - COALESCE(r.taxa_limpeza, 0)             AS ingreso_alojamiento,
+       pa.pagado                                                 AS pagado_airbnb,
+       f.fuente_ingreso,
+       -- = lo que usa vw_fct_noches: lo pagado por Airbnb o, si no hay pago, el estimado de Stays
+       COALESCE(pa.pagado, r.total_reserva - COALESCE(r.taxa_limpeza, 0)) AS ingreso_alojamiento,
        r.comissao_empresa                                        AS comision,
        f.ingreso_mes_original,
        f.ingreso_mes_clp,
@@ -273,7 +283,9 @@ FROM filas f
 JOIN public.reservas r              ON r.id_reserva = f.id_reserva
 JOIN public.dim_propiedades p       ON p.id_interno = r.id_propriedade
 LEFT JOIN public.propiedad_fechas pf ON pf.id_propriedade = r.id_propriedade
-LEFT JOIN public.dim_canales ca     ON ca.id_canal = r.id_canal;
+LEFT JOIN public.dim_canales ca     ON ca.id_canal = r.id_canal
+LEFT JOIN pagos_airbnb pa           ON pa.codigo_confirmacion = UPPER(r.codigo_externo_ota)
+                                   AND pa.moneda = r.moeda;
 
 -- Reservas vs reviews: una fila por reserva no cancelada, con su review si la dejó (se enlazan por id_reserva).
 -- Se agrupa por mes de SALIDA: la review llega después del check-out (Airbnb da 14 días).

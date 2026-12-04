@@ -62,13 +62,27 @@ if kp is not None:
     k1, k2, k3 = st.columns(3)
     k1.metric("Ingreso del mes, reservado a hoy", c.dinero(total, "CLP"), f"{c.pct(cumpl)} de la meta · {estado}",
               delta_color="normal" if cumpl >= 1 else "inverse",
-              help="Noches ya ocurridas más noches futuras de este mes ya reservadas. Es el mismo número de "
-                   "Finanzas; puede subir con nuevas reservas o bajar con cancelaciones.")
+              help="Noches ya ocurridas más noches futuras de este mes ya reservadas, valoradas con lo que pagó "
+                   "Airbnb (o estimado si aún no paga). Es el mismo número de Finanzas; puede subir con nuevas "
+                   "reservas o bajar con cancelaciones.")
     k2.metric("Ya ocurrido", c.dinero(total - futuro, "CLP"), help="Ingreso de las noches anteriores a hoy.")
     k3.metric("Reservado por ocurrir", c.dinero(futuro, "CLP"),
               help="Ingreso de las noches desde hoy hasta fin de mes que ya están reservadas.")
     st.progress(min(max(cumpl, 0.0), 1.0),
                 text="Meta cumplida" if cumpl >= 1 else f"Faltan {c.dinero(meta - total, 'CLP')} para la meta")
+
+    if c.existe("public.vw_airbnb_pagado_mensual"):
+        pg = c.leer("""SELECT CAST(mes AS DATE) AS mes, pagado FROM public.vw_airbnb_pagado_mensual
+                       WHERE moneda = 'CLP' AND pagado IS NOT NULL""")
+        pg["mes"] = pd.to_datetime(pg["mes"])
+        pagado = lambda m: float(pg.loc[pg["mes"] == m, "pagado"].sum())  # noqa: E731
+        a1, a2 = st.columns(2)
+        a1.metric(f"Pagado por Airbnb en {c.nombre_mes(hoy_mes)}", c.dinero(pagado(hoy_mes), "CLP"),
+                  help="Transferencias de Airbnb con fecha en este mes: la misma cifra que muestra Airbnb en "
+                       "Ganancias. Se actualiza al importar el CSV de Airbnb.")
+        a2.metric(f"Pagado por Airbnb en {c.nombre_mes(mes_cerrado)}", c.dinero(pagado(mes_cerrado), "CLP"))
+        st.caption("\"Ingreso del mes\" asigna la plata a las **noches de estadía**; \"Pagado por Airbnb\" a la "
+                   "**fecha de la transferencia**. Es la misma plata en distinto calendario: detalle en Finanzas.")
 
     res_actual = c.resumen_mes(kp, hoy_mes)
     res_cerrado = c.resumen_mes(kp, mes_cerrado).set_index("mercado")
