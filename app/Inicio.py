@@ -71,19 +71,6 @@ if kp is not None:
     st.progress(min(max(cumpl, 0.0), 1.0),
                 text="Meta cumplida" if cumpl >= 1 else f"Faltan {c.dinero(meta - total, 'CLP')} para la meta")
 
-    if c.existe("public.vw_airbnb_pagado_mensual"):
-        pg = c.leer("""SELECT CAST(mes AS DATE) AS mes, pagado FROM public.vw_airbnb_pagado_mensual
-                       WHERE moneda = 'CLP' AND pagado IS NOT NULL""")
-        pg["mes"] = pd.to_datetime(pg["mes"])
-        pagado = lambda m: float(pg.loc[pg["mes"] == m, "pagado"].sum())  # noqa: E731
-        a1, a2 = st.columns(2)
-        a1.metric(f"Pagado por Airbnb en {c.nombre_mes(hoy_mes)}", c.dinero(pagado(hoy_mes), "CLP"),
-                  help="Transferencias de Airbnb con fecha en este mes: la misma cifra que muestra Airbnb en "
-                       "Ganancias. Se actualiza al importar el CSV de Airbnb.")
-        a2.metric(f"Pagado por Airbnb en {c.nombre_mes(mes_cerrado)}", c.dinero(pagado(mes_cerrado), "CLP"))
-        st.caption("\"Ingreso del mes\" asigna la plata a las **noches de estadía**; \"Pagado por Airbnb\" a la "
-                   "**fecha de la transferencia**. Es la misma plata en distinto calendario: detalle en Finanzas.")
-
     res_actual = c.resumen_mes(kp, hoy_mes)
     res_cerrado = c.resumen_mes(kp, mes_cerrado).set_index("mercado")
     for _, m in res_actual.iterrows():
@@ -95,6 +82,50 @@ if kp is not None:
                  "Es la ocupación que muestra la página Ocupación.")
     if res_actual.empty:
         st.info("Aún no hay noches cargadas para este mes.")
+
+# -- Ocurrido en el mes vs. pagado por Airbnb en el mes ----------------------------------------------------
+if c.existe("public.vw_conciliacion_ingresos"):
+    cn = c.leer("""SELECT CAST(mes AS DATE) AS mes, ingreso_noches, airbnb_llegadas_anteriores, otros_canales,
+                          airbnb_noches_meses_siguientes, airbnb_llegadas_del_mes, pagado, por_pagar,
+                          pagado_mas_por_pagar, diferencia_resto
+                   FROM public.vw_conciliacion_ingresos""")
+    cn["mes"] = pd.to_datetime(cn["mes"])
+    meses_cn = sorted((m for m in cn["mes"].unique() if pd.Timestamp(m) <= hoy_mes), reverse=True)[:12]
+    if meses_cn:
+        st.divider()
+        st.subheader("Ocurrido en el mes vs. pagado por Airbnb en el mes")
+        mes_cn = st.selectbox("Mes", meses_cn, key="mes_conciliacion",
+                              format_func=lambda m: c.nombre_mes(m) + (" (en curso)" if m == hoy_mes else ""))
+        f = cn[cn["mes"] == mes_cn].iloc[0]
+        en_curso = mes_cn == hoy_mes
+        o1, o2, o3 = st.columns(3)
+        o1.metric("Ocurrido en el mes", c.dinero(f["ingreso_noches"], "CLP"),
+                  help="Valor de las NOCHES de estadía de este mes, de todos los canales (Chile y Brasil en CLP)"
+                       + (", incluidas las ya reservadas que aún no ocurren." if en_curso else "."))
+        o2.metric("Pagado por Airbnb en el mes", c.dinero(f["pagado"], "CLP"),
+                  help="Transferencias de Airbnb con fecha en este mes: la cifra del informe de Ganancias de Airbnb.")
+        o3.metric("Pagado + por pagar (proyectado)" if en_curso else "Pagado + por pagar",
+                  c.dinero(f["pagado_mas_por_pagar"], "CLP"),
+                  help="Lo ya transferido más las llegadas de Airbnb que faltan en el mes (Airbnb paga cada "
+                       "reserva completa ~1 día después del check-in). Lo que falta es estimado con Stays.")
+        st.caption("Es la **misma plata en distinto calendario**: el ocurrido cuenta las noches que caen en el mes; "
+                   "Airbnb paga cada reserva **completa un día después de la llegada**, aunque la estadía siga el "
+                   "mes siguiente. Así se pasa de una cifra a la otra:")
+        puente = pd.DataFrame([
+            ("Ocurrido en el mes", f["ingreso_noches"], "Noches de estadía de este mes, todos los canales."),
+            ("− Llegaron el mes anterior", -f["airbnb_llegadas_anteriores"],
+             "Huéspedes de Airbnb que llegaron antes del día 1: Airbnb ya los pagó el mes pasado."),
+            ("− Otros canales", -f["otros_canales"], "Porto Seguro y otras plataformas: no los paga Airbnb."),
+            ("+ Noches del mes siguiente", f["airbnb_noches_meses_siguientes"],
+             "Huéspedes que llegan este mes y se quedan después: Airbnb paga la estadía completa ahora."),
+            ("= Llegadas de Airbnb del mes", f["airbnb_llegadas_del_mes"], "Lo que Airbnb debería pagar este mes."),
+            ("Pagado por Airbnb", f["pagado"], "Transferencias ya recibidas."),
+            ("+ Por pagar", f["por_pagar"], "Llegadas del mes que Airbnb aún no paga (estimado de Stays)."),
+            ("Diferencia restante", f["diferencia_resto"],
+             "Ajustes y reembolsos de Airbnb, créditos y llegadas del último día (se pagan el mes siguiente)."),
+        ], columns=["Concepto", "CLP", "Qué significa"])
+        st.dataframe(puente, hide_index=True, width="stretch",
+                     column_config={"CLP": st.column_config.NumberColumn("CLP", format="localized")})
 
 # -- Cómo nos fue con las reviews -------------------------------------------------------------------------
 if c.existe("public.vw_reviews_mensual") and c.existe("public.vw_reviews_actual"):
