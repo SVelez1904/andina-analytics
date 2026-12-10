@@ -678,6 +678,22 @@ ORDER BY creation_time DESC;
 
 ---
 
+### 8.x Calificación pública en Airbnb (se actualiza sola cada jueves)
+
+Arriba en la página **Reviews**. Muestra lo que ve un huésped en cada anuncio: rating, n° de reseñas,
+Guest Favorite y notas por categoría, comparado con la lectura anterior.
+
+- **De dónde sale:** una tarea programada de Claude abre cada jueves la página pública de cada anuncio
+  (sin iniciar sesión y sin abrir la lista de reseñas) y agrega una fila por anuncio a
+  `airbnb_publico.csv` en la rama **`datos`** de este repo.
+- **Cómo llega al dashboard:** se lee directo desde GitHub (`analitica/airbnb_publico.py`, caché de 1 hora).
+  No pasa por Postgres ni por `subir_bigquery`, así que no tienes que correr nada.
+- **Nombres:** el CSV solo guarda el ID del anuncio (este repo es público). Los nombres van solo en
+  Secrets, sección `[airbnb_anuncios]` (ver `.streamlit/secrets.toml.example`). Sin eso se ve "Anuncio …1234".
+- **Agregar o quitar un anuncio:** edita `anuncios.csv` en la rama `datos`, agrega su nombre en Secrets
+  y actualiza la lista de links de la tarea programada.
+- **El texto de las reseñas no viene aquí:** eso sigue llegando por la exportación de datos de Airbnb.
+
 ## 9. Tablas y vistas del esquema `analitica`
 
 Las puedes consultar en pgAdmin → base `stays` → Schemas → `analitica`.
