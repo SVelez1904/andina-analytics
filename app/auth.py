@@ -1,11 +1,10 @@
 """Inicio de sesión con Google (st.login) para el dashboard.
 
-Solo entran cuentas verificadas del dominio DOMINIO que estén en `[access] allowed_emails` (Secrets).
+Solo entran cuentas de Google verificadas que estén en `[access] allowed_emails` (Secrets).
+Sirve cualquier cuenta de Google (Gmail o de empresa): lo que decide es la lista de correos.
 Si falta la configuración, la app queda cerrada. Ver README, sección 8.3.
 """
 import streamlit as st
-
-DOMINIO = "andinagroup.cl"
 
 
 def _correos_permitidos():
@@ -33,11 +32,11 @@ def require_login():
         st.stop()
     if not st.user.get("is_logged_in"):
         st.title("Andina Analytics")
-        st.markdown("Ingresa con tu cuenta de Andina Group.")
+        st.markdown("Ingresa con tu cuenta de Google autorizada.")
         st.button("Iniciar sesión con Google", on_click=st.login, type="primary")
         st.stop()
     correo = (st.user.get("email") or "").lower()
-    if st.user.get("email_verified") is not True or st.user.get("hd") != DOMINIO or correo not in permitidos:
+    if st.user.get("email_verified") is not True or correo not in permitidos:
         st.error(f"La cuenta `{correo}` no tiene acceso. Pide que la agreguen o ingresa con otra cuenta.")
         st.button("Cerrar sesión", on_click=st.logout)
         st.stop()

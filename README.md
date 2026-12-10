@@ -440,7 +440,7 @@ mes; las cargas no se cobran). Igual conviene crear una alerta de presupuesto de
 ### 8.3 Inicio de sesión con Google (gratis)
 
 El dashboard pide ingresar con Google (`st.login`, en `app/auth.py`) y solo deja pasar cuentas
-verificadas del dominio `andinagroup.cl` que estén en `[access] allowed_emails`. Si falta la
+de Google verificadas (Gmail o de empresa) que estén en `[access] allowed_emails`. Si falta la
 configuración, la app no muestra datos.
 
 1. En Google Cloud (mismo proyecto) → **APIs y servicios → Pantalla de consentimiento de OAuth**:
