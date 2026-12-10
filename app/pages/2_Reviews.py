@@ -13,6 +13,70 @@ if str(RAIZ) not in sys.path:
 import comun as c
 
 c.configurar("Reviews")
+
+
+# -- Calificación pública en Airbnb (CSV de la rama `datos`, se actualiza solo cada jueves) ----------
+@st.cache_data(ttl=3600, show_spinner=False)
+def _airbnb_publico():
+    from analitica import airbnb_publico as ap
+    return ap.cargar()
+
+
+def airbnb_publico():
+    from analitica import airbnb_publico as ap
+    st.subheader("Calificación pública en Airbnb")
+    try:
+        df = _airbnb_publico()
+    except Exception as e:
+        st.info(f"No pude leer la calificación pública de Airbnb ({e.__class__.__name__}).")
+        return
+    if df.empty:
+        st.info("Aún no hay lecturas de Airbnb.")
+        return
+    try:
+        nombres = dict(st.secrets.get("airbnb_anuncios", {}))
+    except Exception:          # sin secrets.toml
+        nombres = {}
+    df = ap.con_nombres(df, nombres)
+    res = ap.resumen(df)
+    ultima = res["fecha"].max()
+    st.caption(f"Lo que ve un huésped en cada anuncio. Lectura del **{ultima:%d-%m-%Y}**; se actualiza solo cada "
+               "jueves. La comparación es contra la lectura anterior.")
+
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Guest Favorite", f"{int(res['guest_favorite'].sum())} de {len(res)}",
+              delta=int((res["cambio_gf"] == "Ganó").sum() - (res["cambio_gf"] == "Perdió").sum()) or None)
+    k2.metric("Rating promedio", f"{res['rating'].mean():.2f}".replace(".", ","),
+              help="Promedio simple de los anuncios (cada anuncio pesa igual).")
+    nuevas = res["reviews_nuevas"].dropna()
+    k3.metric("Reseñas nuevas desde la lectura anterior", f"{int(nuevas.sum())}" if not nuevas.empty else "—")
+
+    for frase in ap.alertas(res):
+        st.markdown(frase)
+
+    tabla = res.sort_values(["rating", "n_reviews"]).assign(
+        gf=lambda d: d["guest_favorite"].map({True: "✅", False: ""}))
+    nota = lambda t: st.column_config.ProgressColumn(t, format="%.1f", min_value=4.0, max_value=5.0)  # noqa: E731
+    st.dataframe(
+        tabla[["propiedad", "rating", "cambio_rating", "n_reviews", "reviews_nuevas", "gf", "cambio_gf",
+               *ap.CATEGORIAS]],
+        hide_index=True, width="stretch",
+        column_config={"propiedad": "Propiedad", "rating": st.column_config.NumberColumn("Rating", format="%.2f"),
+                       "cambio_rating": st.column_config.NumberColumn("Δ rating", format="%+.2f"),
+                       "n_reviews": "Reseñas", "reviews_nuevas": st.column_config.NumberColumn("Nuevas", format="%d"),
+                       "gf": "Guest Fav.", "cambio_gf": "Cambio GF",
+                       **{k: nota(v) for k, v in ap.CATEGORIAS.items()}})
+
+    if df["fecha"].nunique() > 1:
+        fig = px.line(df, x="fecha", y="rating", color="propiedad", markers=True)
+        fig.update_yaxes(tickformat=".2f")
+        st.plotly_chart(c.estilo_figura(fig, alto=340), width="stretch")
+    else:
+        st.caption("El gráfico de evolución aparece desde la segunda lectura semanal.")
+
+
+airbnb_publico()
+
 if not c.conexion_ok() or not c.requiere("public.vw_reviews_actual", c.COMO_ACTUALIZAR):
     st.stop()
 
