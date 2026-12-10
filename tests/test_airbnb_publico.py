@@ -51,3 +51,10 @@ def test_fecha_repetida_vale_la_ultima():
     doble = CSV + "2026-12-17,222,4.75,26,true,4.5,4.8,4.9,4.7,5.0,4.6,ok\n"
     res = ap.resumen(ap.cargar(io.StringIO(doble))).set_index("listing_id")
     assert res.loc["222", "rating"] == 4.75 and bool(res.loc["222", "guest_favorite"])
+
+
+def test_proxima_lectura_es_jueves():
+    assert ap.proxima_lectura("2026-12-10") == pd.Timestamp("2026-12-17")   # jueves -> el siguiente
+    assert ap.proxima_lectura("2026-12-11") == pd.Timestamp("2026-12-17")   # viernes
+    assert ap.proxima_lectura("2026-12-16") == pd.Timestamp("2026-12-17")   # miércoles
+    assert ap.dia_semana("2026-12-10") == "jueves"

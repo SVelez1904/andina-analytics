@@ -40,8 +40,18 @@ def airbnb_publico():
     df = ap.con_nombres(df, nombres)
     res = ap.resumen(df)
     ultima = res["fecha"].max()
-    st.caption(f"Lo que ve un huésped en cada anuncio. Lectura del **{ultima:%d-%m-%Y}**; se actualiza solo cada "
-               "jueves. La comparación es contra la lectura anterior.")
+    proxima = ap.proxima_lectura(c.hoy())
+    dias = (pd.Timestamp(c.hoy()) - ultima).days
+    texto = (f"📅 **Datos de Airbnb al {ap.dia_semana(ultima)} {ultima:%d-%m-%Y}** · "
+             f"próxima actualización: {ap.dia_semana(proxima)} {proxima:%d-%m-%Y}")
+    if dias > 8:
+        st.warning(texto + f" · ⚠️ hace {dias} días que no se actualiza: revisa la tarea programada de los jueves.")
+    else:
+        st.info(texto)
+    anterior = res["fecha_anterior"].dropna()
+    st.caption("Lo que ve un huésped en cada anuncio, leído de su página pública. "
+               + (f"Los cambios se comparan con la lectura del {anterior.max():%d-%m-%Y}."
+                  if not anterior.empty else "Los cambios aparecen desde la segunda lectura semanal."))
 
     k1, k2, k3 = st.columns(3)
     k1.metric("Guest Favorite", f"{int(res['guest_favorite'].sum())} de {len(res)}",

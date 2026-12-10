@@ -19,6 +19,20 @@ CATEGORIAS = {"limpieza": "Limpieza", "exactitud": "Exactitud", "checkin": "Lleg
 NUMERICAS = ["rating", "n_reviews", *CATEGORIAS]
 
 
+DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+
+def dia_semana(fecha):
+    return DIAS[pd.Timestamp(fecha).weekday()]
+
+
+def proxima_lectura(hoy):
+    """El jueves siguiente a hoy (la tarea corre los jueves a las 7:23, hora de Chile).
+    Si hoy es jueves, es el próximo: la lectura de hoy ya corrió en la mañana."""
+    hoy = pd.Timestamp(hoy).normalize()
+    return hoy + pd.Timedelta(days=(3 - hoy.weekday()) % 7 or 7)
+
+
 def cargar(fuente=URL_DATOS):
     """Lee el CSV y deja solo las lecturas buenas, con tipos limpios."""
     df = pd.read_csv(fuente, dtype={"listing_id": str})
